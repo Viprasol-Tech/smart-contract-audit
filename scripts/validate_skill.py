@@ -14,6 +14,7 @@ Prints "OK" and exits 0 on success; prints the failures and exits 1 otherwise.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +24,13 @@ MIN_DESCRIPTION_LEN = 40
 def repo_root() -> Path:
     # scripts/ -> repo root
     return Path(__file__).resolve().parent.parent
+
+
+def unquote(value: str) -> str:
+    """A YAML-quoted scalar ("..." or '...') means its contents, not the quotes."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
 
 
 def parse_frontmatter(text: str) -> dict[str, str] | None:
@@ -35,22 +43,24 @@ def parse_frontmatter(text: str) -> dict[str, str] | None:
         return None
 
     fm: dict[str, str] = {}
+    key = ""
     closed = False
     for line in lines[1:]:
         if line.strip() == "---":
             closed = True
             break
-        if ":" in line:
+        if key and line[:1].isspace():
+            # An indented line continues the value of the key above it.
+            fm[key] = f"{fm[key]} {line.strip()}".strip()
+        elif ":" in line:
             key, _, value = line.partition(":")
-            value = value.strip()
-            # A YAML-quoted scalar ("..." or '...') means its contents, not the quotes.
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            fm[key.strip()] = value
+            key, value = key.strip(), value.strip()
+            # A block scalar marker (">", "|-", ...) is not part of the value.
+            fm[key] = "" if re.fullmatch(r"[>|][-+\d]*", value) else value
 
     if not closed:
         return None
-    return fm
+    return {key: unquote(value) for key, value in fm.items()}
 
 
 def main() -> int:
